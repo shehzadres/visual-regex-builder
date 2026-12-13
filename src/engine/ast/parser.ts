@@ -214,6 +214,9 @@ class Parser {
                 body[i + 2] !== undefined &&
                 body[i + 2] !== "\\"
             ) {
+                if (body[i].charCodeAt(0) > body[i + 2].charCodeAt(0)) {
+                    throw new ParseError("Character class range has a start greater than its end", token.position);
+                }
                 members.push({
                     kind: "range",
                     from: body[i],
