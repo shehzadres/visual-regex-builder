@@ -14,14 +14,15 @@ export default function BenchmarkPanel() {
   const [summaries, setSummaries] = useState<BenchmarkSummary[] | null>(null);
   const [isRunning, setIsRunning] = useState(false);
   const [includeCurrentPattern, setIncludeCurrentPattern] = useState(true);
-  const handleRun = () => {
+  const handleRun = async () => {
     setIsRunning(true);
     const extraPatterns = includeCurrentPattern && isValid && pattern !== "" ? [{ id: "current-pattern", label: "Current builder pattern", pattern }] : [];
-    window.setTimeout(() => {
-      const results = runBenchmarkSuite(createDefaultBenchmarkConfig(extraPatterns));
+    try {
+      const results = await runBenchmarkSuite(createDefaultBenchmarkConfig(extraPatterns));
       setSummaries(results);
+    } finally {
       setIsRunning(false);
-    }, 0);
+    }
   };
   const riskyCount = summaries?.filter(s => s.warning.riskLevel === "high").length ?? 0;
   const completedRuns = summaries?.flatMap(s => s.runs.filter(r => !r.timedOut && !r.error)) ?? [];
