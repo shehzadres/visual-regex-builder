@@ -15,6 +15,8 @@ export interface TransitionSymbol {
     classLabel?: string;
     /** For kind === "class": predicate used by the simulator to test an input character. */
     test?: (input: string) => boolean;
+    /** Exact boundary/literal probes needed to partition custom character-class overlaps. */
+    probeChars?: string[];
 }
 
 export interface NFATransition {
