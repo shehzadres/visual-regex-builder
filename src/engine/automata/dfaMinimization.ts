@@ -115,11 +115,7 @@ export function minimizeDFA(dfa: DFA): DFA {
         return result;
     }
 
-    let iterations = 0;
-    const maxIterations = (dfa.states.length + 1) * (alphabetKeys.length + 1) * 4 + 16;
-
-    while (worklist.length > 0 && iterations < maxIterations) {
-        iterations += 1;
+    while (worklist.length > 0) {
         const item = worklist.pop();
         if (!item) continue;
         const { blockIndex, symbol } = item;
