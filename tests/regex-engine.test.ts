@@ -92,3 +92,17 @@ test("keeps ordinary short regex matching available", () => {
   assert.equal(result.error, null);
   assert.equal(result.matches[0]?.fullMatch, "aaa");
 });
+
+test("rejects non-regular constructs before invoking the native matcher", () => {
+  for (const pattern of ["(?=(a+)+b)", "(a)\\\\1", "\\bword\\b", "\\p{L}"]) {
+    const result = runRegexMatch(pattern, "a".repeat(128) + "!");
+    assert.equal(result.isValid, false, pattern);
+    assert.equal(result.matches.length, 0);
+  }
+});
+
+test("preserves common control-character escapes in the AST", () => {
+  const parsed = parseRegex("\\n");
+  assert.equal(parsed.isValid, true);
+  assert.deepEqual(parsed.ast, { type: "Literal", value: "\n" });
+});
