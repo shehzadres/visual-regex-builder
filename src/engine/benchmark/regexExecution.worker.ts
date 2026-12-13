@@ -35,4 +35,6 @@ scope.onmessage = (event) => {
     }
 };
 
+scope.postMessage({ type: "ready" } as unknown as BenchmarkWorkerResult);
+
 export {};
