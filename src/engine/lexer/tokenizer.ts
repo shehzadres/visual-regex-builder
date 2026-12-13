@@ -1,6 +1,15 @@
 import { TokenizerError, type Token } from "./tokenTypes";
 
 const ESCAPED_CLASS_LETTERS = new Set(["d", "D", "w", "W", "s", "S"]);
+const UNSUPPORTED_ESCAPES = new Set(["b", "B", "k", "p", "P", "x", "u", "c"]);
+const CONTROL_ESCAPES: Record<string, string> = {
+    "0": "\\0",
+    f: "\\f",
+    n: "\\n",
+    r: "\\r",
+    t: "\\t",
+    v: "\\v",
+};
 const MAX_QUANTIFIER_BOUND = 256;
 
 /**
@@ -125,6 +134,24 @@ export function tokenize(pattern: string): Token[] {
             }
             const next = pattern[i + 1];
 
+            if (/[1-9]/.test(next) || UNSUPPORTED_ESCAPES.has(next)) {
+                throw new TokenizerError(
+                    `Unsupported escape sequence '\\\\${next}'`,
+                    i
+                );
+            }
+
+            if (Object.prototype.hasOwnProperty.call(CONTROL_ESCAPES, next)) {
+                tokens.push({
+                    type: "ESCAPED_CHAR",
+                    raw: `\\\\${next}`,
+                    position: i,
+                    value: CONTROL_ESCAPES[next],
+                });
+                i += 2;
+                continue;
+            }
+
             if (ESCAPED_CLASS_LETTERS.has(next)) {
                 tokens.push({
                     type: "ESCAPED_CLASS",
@@ -136,8 +163,9 @@ export function tokenize(pattern: string): Token[] {
                 continue;
             }
 
-            // Any other escaped character is treated as a literal, e.g.
-            // \. \\ \( \) \[ \] \{ \} \* \+ \? \|
+            // Escaped regex metacharacters are treated as literal characters.
+            // Non-regular constructs (backreferences, assertions, property
+            // escapes) are rejected above so the automata and matcher agree.
             tokens.push({
                 type: "ESCAPED_CHAR",
                 raw: `\\${next}`,
