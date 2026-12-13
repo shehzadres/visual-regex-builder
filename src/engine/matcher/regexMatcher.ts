@@ -1,5 +1,6 @@
 import type { MatchResult, RegexEngineResult, TextSegment } from "../../types/match";
 import { extractCaptureGroups } from "./captureGroups";
+import { analyzePatternStructure } from "../benchmark/catastrophicBacktrackDetector";
 import type { MatchOptions } from "./matchTypes";
 
 /**
@@ -27,6 +28,18 @@ export function runRegexMatch(
         textLength: text.length,
         patternLength: pattern.length,
     };
+
+    if (pattern !== "" && text.length > 16 && analyzePatternStructure(pattern).riskLevel === "high") {
+        return {
+            pattern,
+            flags,
+            isValid: true,
+            error: "Execution blocked: this pattern has a high catastrophic-backtracking risk. Shorten the test input or inspect it in the isolated Benchmark Lab.",
+            matches: [],
+            segments: text.length > 0 ? [{ text, type: "normal" }] : [],
+            stats,
+        };
+    }
 
     if (pattern === "") {
         return {
