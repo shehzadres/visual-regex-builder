@@ -3,12 +3,12 @@ import { TokenizerError, type Token } from "./tokenTypes";
 const ESCAPED_CLASS_LETTERS = new Set(["d", "D", "w", "W", "s", "S"]);
 const UNSUPPORTED_ESCAPES = new Set(["b", "B", "k", "p", "P", "x", "u", "c"]);
 const CONTROL_ESCAPES: Record<string, string> = {
-    "0": "\\0",
-    f: "\\f",
-    n: "\\n",
-    r: "\\r",
-    t: "\\t",
-    v: "\\v",
+    "0": "\0",
+    f: "\f",
+    n: "\n",
+    r: "\r",
+    t: "\t",
+    v: "\v",
 };
 const MAX_QUANTIFIER_BOUND = 256;
 
