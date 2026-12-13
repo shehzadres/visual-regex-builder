@@ -37,6 +37,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
+    "test": "npx --yes tsx --test tests/regex-engine.test.ts",
     "preview": "vite preview"
   },
   "dependencies": {
