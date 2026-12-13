@@ -135,13 +135,13 @@ function runSingleInWorker(
 ): Promise<SingleRunResult> {
     return new Promise((resolve) => {
         let settled = false;
-        let worker: Worker;
+        let worker: Worker | null = null;
 
         const finish = (result: SingleRunResult) => {
             if (settled) return;
             settled = true;
             clearTimeout(timeoutId);
-            worker.terminate();
+            worker?.terminate();
             resolve(result);
         };
 
