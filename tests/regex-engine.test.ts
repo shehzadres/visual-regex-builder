@@ -8,6 +8,7 @@ import { simulateNFA } from "../src/engine/automata/nfaSimulator";
 import { simulateDFA } from "../src/engine/automata/dfaSimulator";
 import { analyzePatternStructure } from "../src/engine/benchmark/catastrophicBacktrackDetector";
 import { runRegexMatch } from "../src/engine/matcher/regexMatcher";
+import { createDefaultBenchmarkConfig, runBenchmarkSuite } from "../src/engine/benchmark/benchmarkRunner";
 
 function compile(pattern: string) {
   const parsed = parseRegex(pattern);
@@ -105,4 +106,48 @@ test("preserves common control-character escapes in the AST", () => {
   const parsed = parseRegex("\\n");
   assert.equal(parsed.isValid, true);
   assert.deepEqual(parsed.ast, { type: "Literal", value: "\n" });
+});
+
+test("benchmark terminates a worker when a regex exceeds its time budget", async () => {
+  const originalWorker = globalThis.Worker;
+  let lastWorker: { terminated: boolean } | null = null;
+
+  class FakeWorker {
+    onmessage: ((event: MessageEvent) => void) | null = null;
+    onerror: ((event: ErrorEvent) => void) | null = null;
+    terminated = false;
+
+    constructor() {
+      lastWorker = this;
+      setTimeout(() => this.onmessage?.({ data: { type: "ready" } } as MessageEvent), 0);
+    }
+
+    postMessage() {}
+
+    terminate() {
+      this.terminated = true;
+    }
+  }
+
+  Object.defineProperty(globalThis, "Worker", {
+    configurable: true,
+    value: FakeWorker as unknown as typeof Worker,
+  });
+
+  try {
+    const config = createDefaultBenchmarkConfig();
+    config.patterns = [{ id: "slow", label: "slow", pattern: "a+" }];
+    config.sizes = ["small"];
+    config.timeoutMs = 5;
+
+    const [summary] = await runBenchmarkSuite(config);
+    assert.equal(summary.runs[0]?.timedOut, true);
+    assert.equal(lastWorker?.terminated, true);
+  } finally {
+    if (originalWorker) {
+      Object.defineProperty(globalThis, "Worker", { configurable: true, value: originalWorker });
+    } else {
+      delete (globalThis as { Worker?: typeof Worker }).Worker;
+    }
+  }
 });
