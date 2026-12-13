@@ -136,11 +136,14 @@ function runSingleInWorker(
     return new Promise((resolve) => {
         let settled = false;
         let worker: Worker | null = null;
+        let startupTimeoutId: ReturnType<typeof setTimeout> | undefined;
+        let executionTimeoutId: ReturnType<typeof setTimeout> | undefined;
 
         const finish = (result: SingleRunResult) => {
             if (settled) return;
             settled = true;
-            clearTimeout(timeoutId);
+            if (startupTimeoutId) clearTimeout(startupTimeoutId);
+            if (executionTimeoutId) clearTimeout(executionTimeoutId);
             worker?.terminate();
             resolve(result);
         };
@@ -151,7 +154,7 @@ function runSingleInWorker(
                 { type: "module" }
             );
         } catch (error) {
-            resolve({
+            finish({
                 executionTimeMs: 0,
                 matchCount: 0,
                 error: error instanceof Error ? error.message : "Unable to start regex worker",
@@ -160,17 +163,36 @@ function runSingleInWorker(
             return;
         }
 
-        const timeoutId = setTimeout(() => {
+        startupTimeoutId = setTimeout(() => {
             finish({
-                executionTimeMs: timeoutMs,
+                executionTimeMs: 0,
                 matchCount: 0,
-                error: null,
+                error: "Regex worker did not become ready",
                 timedOut: true,
             });
-        }, timeoutMs);
+        }, 5_000);
 
-        worker.onmessage = (event: MessageEvent<Omit<SingleRunResult, "timedOut">>) => {
-            finish({ ...event.data, timedOut: false });
+        worker.onmessage = (event: MessageEvent<{ type?: string } & Partial<Omit<SingleRunResult, "timedOut">>>) => {
+            if (event.data.type === "ready") {
+                if (startupTimeoutId) clearTimeout(startupTimeoutId);
+                executionTimeoutId = setTimeout(() => {
+                    finish({
+                        executionTimeMs: timeoutMs,
+                        matchCount: 0,
+                        error: null,
+                        timedOut: true,
+                    });
+                }, timeoutMs);
+                worker?.postMessage({ pattern, flags, text });
+                return;
+            }
+
+            finish({
+                executionTimeMs: event.data.executionTimeMs ?? 0,
+                matchCount: event.data.matchCount ?? 0,
+                error: event.data.error ?? "Regex worker returned an invalid result",
+                timedOut: false,
+            });
         };
         worker.onerror = (event) => {
             event.preventDefault();
@@ -181,8 +203,6 @@ function runSingleInWorker(
                 timedOut: false,
             });
         };
-
-        worker.postMessage({ pattern, flags, text });
     });
 }
 
