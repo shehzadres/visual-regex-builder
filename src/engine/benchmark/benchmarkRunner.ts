@@ -52,24 +52,22 @@ const ADVERSARIAL_UPPER_BOUNDS: Record<DatasetSizeLabelInternal, number> = {
  * against arbitrarily deep nested-quantifier patterns: see the comment
  * on PROBE_STEP_BUDGET_MS above for the measured justification.
  */
-function findSafeAdversarialLength(
+async function findSafeAdversarialLength(
     pattern: string,
     flags: string,
     upperBound: number
-): { safeLength: number; confirmedCatastrophic: boolean } {
+): Promise<{ safeLength: number; confirmedCatastrophic: boolean }> {
     let lastSafeLength = 0;
 
     for (let length = 2; length <= upperBound; length += 1) {
         const probeText = "a".repeat(Math.max(0, length - 1)) + "!";
-        const { executionTimeMs, error } = runSingle(pattern, flags, probeText);
+        const result = await runSingleInWorker(pattern, flags, probeText, PROBE_STEP_BUDGET_MS);
 
-        if (error) {
-            // A compile/runtime error isn't a hang risk; let the normal
-            // run path surface the error through its own result entry.
+        if (result.error) {
             return { safeLength: upperBound, confirmedCatastrophic: false };
         }
 
-        if (executionTimeMs > PROBE_STEP_BUDGET_MS) {
+        if (result.timedOut || result.executionTimeMs > PROBE_STEP_BUDGET_MS) {
             return {
                 safeLength: lastSafeLength,
                 confirmedCatastrophic: lastSafeLength < 4,
@@ -122,31 +120,70 @@ export const DEFAULT_BENCHMARK_PATTERNS: BenchmarkPattern[] = [
     },
 ];
 
-function runSingle(
+interface SingleRunResult {
+    executionTimeMs: number;
+    matchCount: number;
+    error: string | null;
+    timedOut: boolean;
+}
+
+function runSingleInWorker(
     pattern: string,
     flags: string,
-    text: string
-): { executionTimeMs: number; matchCount: number; error: string | null } {
-    try {
-        const regex = new RegExp(
-            pattern,
-            flags.includes("g") ? flags : `${flags}g`
-        );
-        const start = performance.now();
-        const matches = text.match(regex);
-        const executionTimeMs = performance.now() - start;
-        return {
-            executionTimeMs,
-            matchCount: matches ? matches.length : 0,
-            error: null,
+    text: string,
+    timeoutMs: number
+): Promise<SingleRunResult> {
+    return new Promise((resolve) => {
+        let settled = false;
+        let worker: Worker;
+
+        const finish = (result: SingleRunResult) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timeoutId);
+            worker.terminate();
+            resolve(result);
         };
-    } catch (err) {
-        return {
-            executionTimeMs: 0,
-            matchCount: 0,
-            error: err instanceof Error ? err.message : "Regex execution failed",
+
+        try {
+            worker = new Worker(
+                new URL("./regexExecution.worker.ts", import.meta.url),
+                { type: "module" }
+            );
+        } catch (error) {
+            resolve({
+                executionTimeMs: 0,
+                matchCount: 0,
+                error: error instanceof Error ? error.message : "Unable to start regex worker",
+                timedOut: true,
+            });
+            return;
+        }
+
+        const timeoutId = setTimeout(() => {
+            finish({
+                executionTimeMs: timeoutMs,
+                matchCount: 0,
+                error: null,
+                timedOut: true,
+            });
+        }, timeoutMs);
+
+        worker.onmessage = (event: MessageEvent<Omit<SingleRunResult, "timedOut">>) => {
+            finish({ ...event.data, timedOut: false });
         };
-    }
+        worker.onerror = (event) => {
+            event.preventDefault();
+            finish({
+                executionTimeMs: 0,
+                matchCount: 0,
+                error: event.message || "Regex worker failed",
+                timedOut: false,
+            });
+        };
+
+        worker.postMessage({ pattern, flags, text });
+    });
 }
 
 /**
@@ -155,11 +192,11 @@ function runSingle(
  * a run exceeds `timeoutMs` — this is the practical, same-thread-safe
  * stand-in for a true execution timeout described above.
  */
-function runPatternAcrossDatasets(
+async function runPatternAcrossDatasets(
     patternDef: BenchmarkPattern,
     datasets: BenchmarkDataset[],
     timeoutMs: number
-): BenchmarkRunResult[] {
+): Promise<BenchmarkRunResult[]> {
     const results: BenchmarkRunResult[] = [];
     let alreadyExceededBudget = false;
 
@@ -183,14 +220,14 @@ function runPatternAcrossDatasets(
             continue;
         }
 
-        const { executionTimeMs, matchCount, error } = runSingle(
+        const result = await runSingleInWorker(
             patternDef.pattern,
             patternDef.flags ?? "",
-            dataset.text
+            dataset.text,
+            timeoutMs
         );
 
-        const timedOut = executionTimeMs > timeoutMs;
-        if (timedOut) {
+        if (result.timedOut || result.executionTimeMs > timeoutMs) {
             alreadyExceededBudget = true;
         }
 
@@ -200,10 +237,10 @@ function runPatternAcrossDatasets(
             pattern: patternDef.pattern,
             sizeLabel: dataset.sizeLabel,
             datasetLength: dataset.text.length,
-            executionTimeMs,
-            matchCount,
-            timedOut,
-            error,
+            executionTimeMs: result.executionTimeMs,
+            matchCount: result.matchCount,
+            timedOut: result.timedOut || result.executionTimeMs > timeoutMs,
+            error: result.error,
         });
     }
 
@@ -236,32 +273,28 @@ function computeGrowthSlope(runs: BenchmarkRunResult[]): number {
  * a combined static+runtime catastrophic-backtracking warning, and a
  * growth-rate slope for charting.
  */
-export function runBenchmarkSuite(config: BenchmarkConfig): BenchmarkSummary[] {
+export async function runBenchmarkSuite(config: BenchmarkConfig): Promise<BenchmarkSummary[]> {
     const datasets = config.sizes.map((size) =>
         generateDataset(size, "realistic")
     );
+    const summaries: BenchmarkSummary[] = [];
 
-    return config.patterns.map((patternDef) => {
+    for (const patternDef of config.patterns) {
         const staticWarning = analyzePatternStructure(patternDef.pattern);
         const isStructurallyRisky = staticWarning.riskLevel === "high";
-
         let runs: BenchmarkRunResult[];
 
         if (isStructurallyRisky) {
             const maxUpperBound = Math.max(
-                ...config.sizes.map((s) => ADVERSARIAL_UPPER_BOUNDS[s])
+                ...config.sizes.map((size) => ADVERSARIAL_UPPER_BOUNDS[size])
             );
-            const { safeLength, confirmedCatastrophic } =
-                findSafeAdversarialLength(
-                    patternDef.pattern,
-                    patternDef.flags ?? "",
-                    maxUpperBound
-                );
+            const { safeLength, confirmedCatastrophic } = await findSafeAdversarialLength(
+                patternDef.pattern,
+                patternDef.flags ?? "",
+                maxUpperBound
+            );
 
             if (confirmedCatastrophic || safeLength === 0) {
-                // Even the smallest probes were too slow — this pattern is
-                // confirmed catastrophic. Report every configured size as
-                // timed out without attempting any of them.
                 runs = config.sizes.map((sizeLabel) => ({
                     patternId: patternDef.id,
                     patternLabel: patternDef.label,
@@ -274,44 +307,32 @@ export function runBenchmarkSuite(config: BenchmarkConfig): BenchmarkSummary[] {
                     error: null,
                 }));
             } else {
-                // Every dataset size is capped at whichever is smaller: its
-                // own upper bound, or the globally-proven-safe length —
-                // every length actually attempted below has already been
-                // shown safe by findSafeAdversarialLength above.
-                const cappedAdversarialDatasets = config.sizes.map(
-                    (size): BenchmarkDataset => {
-                        const cap = Math.min(
-                            ADVERSARIAL_UPPER_BOUNDS[size],
-                            safeLength
-                        );
-                        const text = "a".repeat(Math.max(0, cap - 1)) + "!";
-                        return { sizeLabel: size, targetLength: cap, text };
-                    }
-                );
-                runs = runPatternAcrossDatasets(
-                    patternDef,
-                    cappedAdversarialDatasets,
-                    config.timeoutMs
-                );
+                const cappedDatasets = config.sizes.map((size): BenchmarkDataset => {
+                    const cap = Math.min(ADVERSARIAL_UPPER_BOUNDS[size], safeLength);
+                    const text = "a".repeat(Math.max(0, cap - 1)) + "!";
+                    return { sizeLabel: size, targetLength: cap, text };
+                });
+                runs = await runPatternAcrossDatasets(patternDef, cappedDatasets, config.timeoutMs);
             }
         } else {
-            runs = runPatternAcrossDatasets(patternDef, datasets, config.timeoutMs);
+            runs = await runPatternAcrossDatasets(patternDef, datasets, config.timeoutMs);
         }
 
         const warning = refineWarningWithRuntimeData(
             { ...staticWarning, patternId: patternDef.id },
             runs
         );
-
-        return {
+        summaries.push({
             patternId: patternDef.id,
             patternLabel: patternDef.label,
             pattern: patternDef.pattern,
             runs,
             warning,
             growthSlopeMsPerChar: computeGrowthSlope(runs),
-        };
-    });
+        });
+    }
+
+    return summaries;
 }
 
 export function createDefaultBenchmarkConfig(
