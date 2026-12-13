@@ -19,6 +19,7 @@ import {
 interface Guard {
     label: string;
     test: (ch: string) => boolean;
+    probeChars: string[];
 }
 
 /**
@@ -63,6 +64,12 @@ function collectGuards(transitions: NFATransition[]): Guard[] {
         } else if (symbol.kind === "class" && symbol.test) {
             label = `class:${symbol.classLabel ?? "?"}`;
             test = symbol.test;
+            const probeChars = symbol.probeChars ?? [];
+            if (!seen.has(label)) {
+                seen.add(label);
+                guards.push({ label, test, probeChars });
+            }
+            continue;
         } else if (symbol.kind === "any") {
             label = "any";
             test = (c) => c !== "\n";
@@ -72,7 +79,7 @@ function collectGuards(transitions: NFATransition[]): Guard[] {
 
         if (seen.has(label)) continue;
         seen.add(label);
-        guards.push({ label, test });
+        guards.push({ label, test, probeChars: symbol.kind === "char" ? [symbol.char ?? ""] : [] });
     }
 
     return guards;
@@ -89,10 +96,11 @@ function buildProbeCharacters(guards: Guard[]): string[] {
     const probes = new Set<string>(PROBE_CATEGORY_SAMPLES);
 
     for (const guard of guards) {
-        const match = /^char:(.)$/.exec(guard.label);
-        if (match) {
-            probes.add(match[1]);
+        for (const character of guard.probeChars) {
+            if (character.length === 1) probes.add(character);
         }
+        const match = /^char:(.)$/.exec(guard.label);
+        if (match) probes.add(match[1]);
     }
 
     return Array.from(probes);
