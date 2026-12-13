@@ -1,6 +1,7 @@
 import { TokenizerError, type Token } from "./tokenTypes";
 
 const ESCAPED_CLASS_LETTERS = new Set(["d", "D", "w", "W", "s", "S"]);
+const MAX_QUANTIFIER_BOUND = 256;
 
 /**
  * Converts a regex pattern string into a flat array of tokens, ending with
@@ -185,6 +186,14 @@ function tryParseQuantifierRange(
     } else {
         // {n,m}
         max = Number(match[3]);
+    }
+
+    if (!Number.isSafeInteger(min) || min > MAX_QUANTIFIER_BOUND ||
+        (max !== null && (!Number.isSafeInteger(max) || max > MAX_QUANTIFIER_BOUND))) {
+        throw new TokenizerError(
+            `Counted repetition is limited to ${MAX_QUANTIFIER_BOUND} to keep automaton construction bounded`,
+            start
+        );
     }
 
     return {
