@@ -81,20 +81,10 @@ async function findSafeAdversarialLength(
 }
 
 /**
- * A single pattern's execution time is capped against this budget. Note
- * that JavaScript's RegExp.exec runs synchronously on the calling thread
- * and cannot be interrupted mid-execution from within the same call —
- * there is no true preemptive timeout available here without moving
- * execution to a Web Worker (which this benchmarking module does not do,
- * to keep results directly comparable with the rest of the app's
- * same-thread matching). Instead, `timeoutMs` is enforced *before* running
- * a pattern against a larger dataset: once a pattern has already taken
- * longer than the budget on a smaller dataset, larger sizes for that same
- * pattern are skipped and reported as timed out rather than actually
- * attempted. For patterns flagged as structurally risky, the incremental
- * single-character probe (findSafeAdversarialLength above) runs first to
- * discover a length that's actually safe to attempt, so the page itself
- * never hangs even on confirmed-catastrophic patterns.
+ * Each regex execution runs in a dedicated Worker. The main thread owns the
+ * timeout and terminates the worker when the budget expires, so catastrophic
+ * backtracking cannot freeze the UI. Worker startup is timed separately from
+ * the regex execution itself.
  */
 const DEFAULT_TIMEOUT_MS = 1500;
 
