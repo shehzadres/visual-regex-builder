@@ -1,6 +1,7 @@
 import type { MatchResult, RegexEngineResult, TextSegment } from "../../types/match";
 import { extractCaptureGroups } from "./captureGroups";
 import { analyzePatternStructure } from "../benchmark/catastrophicBacktrackDetector";
+import { parseRegex } from "../ast/parser";
 import type { MatchOptions } from "./matchTypes";
 
 /**
@@ -28,6 +29,19 @@ export function runRegexMatch(
         textLength: text.length,
         patternLength: pattern.length,
     };
+
+    const parsedPattern = parseRegex(pattern);
+    if (!parsedPattern.isValid) {
+        return {
+            pattern,
+            flags,
+            isValid: false,
+            error: parsedPattern.error ?? "Pattern uses unsupported regex syntax",
+            matches: [],
+            segments: text.length > 0 ? [{ text, type: "normal" }] : [],
+            stats,
+        };
+    }
 
     if (pattern !== "" && text.length > 16 && analyzePatternStructure(pattern).riskLevel === "high") {
         return {
