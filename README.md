@@ -526,6 +526,16 @@ syntax (literals, escapes, classes, groups including named/non-capturing,
 quantifiers including counted ranges, alternation) but not lookaheads,
 lookbehinds, backreferences, or Unicode property escapes.
 
+## Tests
+
+Run the parser, automata-equivalence, custom character-class, counted-quantifier, and ReDoS-structure tests with:
+
+```bash
+npm test
+```
+
+The test suite compares NFA, DFA, and minimized-DFA acceptance over generated short inputs. CI runs these tests before the production build.
+
 ## Roadmap
 
 Future enhancements include:
