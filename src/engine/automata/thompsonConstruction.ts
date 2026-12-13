@@ -164,6 +164,11 @@ function buildFragment(node: ASTNode, builder: NFABuilder): Fragment {
             const accept = builder.addState();
             const tests = node.members.map(charClassMemberTest);
             const label = charClassLabel(node.negated, node.members);
+            const probeChars = node.members.flatMap((member) => {
+                if (member.kind === "char") return [member.value];
+                if (member.kind === "range") return [member.from, member.to];
+                return [];
+            });
             const test = (ch: string) => {
                 const matchesAny = tests.some((t) => t(ch));
                 return node.negated ? !matchesAny : matchesAny;
@@ -172,6 +177,7 @@ function buildFragment(node: ASTNode, builder: NFABuilder): Fragment {
                 kind: "class",
                 classLabel: label,
                 test,
+                probeChars,
             });
             return { start, accept };
         }
