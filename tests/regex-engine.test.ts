@@ -7,6 +7,7 @@ import { minimizeDFA } from "../src/engine/automata/dfaMinimization";
 import { simulateNFA } from "../src/engine/automata/nfaSimulator";
 import { simulateDFA } from "../src/engine/automata/dfaSimulator";
 import { analyzePatternStructure } from "../src/engine/benchmark/catastrophicBacktrackDetector";
+import { runRegexMatch } from "../src/engine/matcher/regexMatcher";
 
 function compile(pattern: string) {
   const parsed = parseRegex(pattern);
@@ -76,4 +77,18 @@ test("static ReDoS analysis identifies nested repetition and overlapping alterna
   assert.equal(analyzePatternStructure("(a+)+b").riskLevel, "high");
   assert.equal(analyzePatternStructure("(a|ab)*c").riskLevel, "high");
   assert.equal(analyzePatternStructure("a+b").riskLevel, "none");
+});
+
+test("blocks long synchronous matches for structurally catastrophic patterns", () => {
+  const result = runRegexMatch("(a+)+b", "a".repeat(128) + "!");
+  assert.equal(result.isValid, true);
+  assert.equal(result.matches.length, 0);
+  assert.match(result.error ?? "", /Execution blocked/);
+});
+
+test("keeps ordinary short regex matching available", () => {
+  const result = runRegexMatch("a+", "aaa b");
+  assert.equal(result.isValid, true);
+  assert.equal(result.error, null);
+  assert.equal(result.matches[0]?.fullMatch, "aaa");
 });
